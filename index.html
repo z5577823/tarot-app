@@ -1,0 +1,2611 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>✦ 塔罗法阵 ✦ | WebGL 3D环形手势控制塔罗牌</title>
+  <meta name="description" content="沉浸式 WebGL Three.js 环形塔罗牌阵，通过 MediaPipe 手势识别，实现挥手洗牌与握拳抽卡，为您开启每日命运指引。">
+  
+  <!-- 引入 Google 字体 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@400;700&family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+  
+  <!-- 引入 Three.js (r128) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous"></script>
+
+<!-- 1. 引入 Camera Utils (用于调用摄像头) -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+
+<!-- 2. 引入 Drawing Utils (用于画出手部骨架) -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js" crossorigin="anonymous"></script>
+
+<!-- 3. 引入 Hands (核心手势识别库，指定了版本号 0.4.1675469240，防止自动更新导致报错) -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+  
+  <style>
+    /* ==========================================================================
+       🔮 全局设计系统与基础样式
+       ========================================================================== */
+    :root {
+      --color-bg-deep: #050510;
+      --color-gold: #c9a84c;
+      --color-gold-light: #f3e5ab;
+      --color-gold-glow: rgba(201, 168, 76, 0.35);
+      --color-text-main: #e0d5eb;
+      --color-text-muted: #a392b5;
+      --glass-bg: rgba(20, 10, 40, 0.4);
+      --glass-border: rgba(255, 255, 255, 0.08);
+      --font-title: 'Cinzel Decorative', Georgia, serif;
+      --font-body: 'Cormorant Garamond', serif;
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      background-color: var(--color-bg-deep);
+      color: var(--color-text-main);
+      font-family: var(--font-body);
+      min-height: 100vh;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* WebGL 渲染器挂载容器 */
+    #webgl-container {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      pointer-events: auto;
+    }
+
+    /* ==========================================================================
+       🛸 HUD & UI 悬浮面板
+       ========================================================================== */
+    .glass-panel {
+      background: var(--glass-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 
+        0 8px 32px 0 rgba(0, 0, 0, 0.65), 
+        inset 0 0 15px rgba(255, 255, 255, 0.04),
+        0 0 12px rgba(100, 20, 150, 0.12);
+      transition: all 0.4s cubic-bezier(0.25, 0.8, 0.25, 1);
+    }
+
+    .glass-panel:hover {
+      border-color: rgba(255, 255, 255, 0.2);
+      box-shadow: 
+        0 12px 36px rgba(0, 0, 0, 0.75), 
+        inset 0 0 20px rgba(255, 255, 255, 0.06),
+        0 0 18px rgba(138, 43, 226, 0.2);
+    }
+
+    /* 顶部标题区 */
+    .app-header.glass-header {
+      position: fixed;
+      top: 25px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      background: rgba(13, 3, 28, 0.45);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--glass-border);
+      padding: 8px 36px;
+      border-radius: 30px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      text-align: center;
+      pointer-events: none;
+    }
+
+    .main-title {
+      font-family: var(--font-title);
+      font-size: 1.8rem;
+      font-weight: 700;
+      color: var(--color-gold);
+      text-shadow: 0 0 12px var(--color-gold-glow);
+      letter-spacing: 3px;
+      margin-bottom: 2px;
+    }
+
+    .sub-title {
+      font-size: 0.8rem;
+      letter-spacing: 4px;
+      color: var(--color-text-muted);
+      text-transform: uppercase;
+      font-weight: 300;
+    }
+
+    /* 右下角悬浮：窥天之镜 (Webcam) */
+    .magic-mirror.glass-panel {
+      position: fixed;
+      right: 25px;
+      bottom: 25px;
+      width: 280px;
+      height: 350px;
+      border-radius: 140px 140px 16px 16px;
+      padding: 0;
+      overflow: visible;
+      z-index: 100;
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .magic-mirror .video-wrapper {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 140px 140px 16px 16px;
+      border: 4px solid var(--color-gold);
+      background-color: #030007;
+      overflow: hidden;
+      box-shadow: 
+        0 15px 40px rgba(0, 0, 0, 0.9),
+        inset 0 0 25px rgba(0, 0, 0, 0.9),
+        0 0 0 3px rgba(255, 255, 255, 0.05),
+        0 0 0 6px var(--color-gold),
+        0 0 25px rgba(138, 43, 226, 0.3);
+      z-index: 2;
+      animation: mirrorGlow 3s ease-in-out infinite alternate;
+    }
+
+    @keyframes mirrorGlow {
+      0% {
+        box-shadow: 0 15px 40px rgba(0, 0, 0, 0.9), inset 0 0 25px rgba(0, 0, 0, 0.9), 0 0 0 3px rgba(255, 255, 255, 0.05), 0 0 0 6px var(--color-gold), 0 0 15px rgba(201, 168, 76, 0.25);
+        border-color: rgba(201, 168, 76, 0.45);
+      }
+      100% {
+        box-shadow: 0 15px 40px rgba(0, 0, 0, 0.9), inset 0 0 25px rgba(0, 0, 0, 0.9), 0 0 0 3px rgba(255, 255, 255, 0.05), 0 0 0 6px var(--color-gold), 0 0 35px rgba(138, 43, 226, 0.65);
+        border-color: rgba(201, 168, 76, 0.8);
+      }
+    }
+
+    .rune-ring {
+      position: absolute;
+      width: 330px;
+      height: 330px;
+      top: 10px;
+      left: -25px;
+      border: 1.8px dashed rgba(201, 168, 76, 0.45);
+      border-radius: 50%;
+      animation: rotatePortal 25s linear infinite;
+      z-index: 1;
+      pointer-events: none;
+      box-shadow: 0 0 15px rgba(201, 168, 76, 0.15);
+    }
+
+    .rune-ring::before {
+      content: '';
+      position: absolute;
+      top: 4%;
+      left: 4%;
+      width: 92%;
+      height: 92%;
+      border: 1.2px dashed rgba(201, 168, 76, 0.25);
+      border-radius: 50%;
+    }
+
+    @keyframes rotatePortal {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .magic-mirror #input_video {
+      border-radius: 140px 140px 16px 16px;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* 镜像翻转画面 */
+      filter: contrast(1.15) brightness(1.1) saturate(1.2) blur(0.5px);
+    }
+
+    .magic-mirror #output_canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    .magic-mirror .video-overlay-msg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 4;
+      background: radial-gradient(circle, rgba(13, 3, 28, 0.98) 0%, rgba(5, 0, 10, 0.99) 100%);
+      transition: opacity 0.5s ease;
+    }
+
+    .magic-mirror .mystic-icon {
+      font-size: 2.2rem;
+      margin-bottom: 8px;
+    }
+
+    .magic-mirror .video-overlay-msg p {
+      font-size: 0.8rem;
+      letter-spacing: 0.5px;
+      color: var(--color-gold-light);
+    }
+
+    /* 手势识别加载圈 */
+    .gesture-loader {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 105px;
+      height: 105px;
+      border-radius: 50%;
+      background: rgba(10, 2, 20, 0.9);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--color-gold);
+      box-shadow: 0 0 15px rgba(201, 168, 76, 0.25);
+      z-index: 5;
+    }
+
+    .loader-svg {
+      width: 44px;
+      height: 44px;
+      transform: rotate(-90deg);
+    }
+
+    .loader-bg {
+      fill: none;
+      stroke: rgba(255, 255, 255, 0.05);
+      stroke-width: 3.8;
+    }
+
+    .loader-progress {
+      fill: none;
+      stroke: var(--color-gold);
+      stroke-width: 3.8;
+      stroke-linecap: round;
+      transition: stroke-dasharray 0.1s linear;
+    }
+
+    .loader-text {
+      font-size: 0.7rem;
+      color: var(--color-gold-light);
+      letter-spacing: 1px;
+    }
+
+    /* 左下角悬浮：控制面板与状态栏 */
+    .mystic-dashboard.glass-panel {
+      position: fixed;
+      left: 25px;
+      bottom: 25px;
+      max-width: 400px;
+      width: 90%;
+      z-index: 100;
+      padding: 15px 20px;
+      border-radius: 14px;
+      color: #e0c097;
+    }
+
+    .mystic-dashboard .controls-container {
+      display: flex;
+      justify-content: flex-start;
+      gap: 12px;
+      width: 100%;
+      margin-bottom: 12px;
+    }
+
+    .mystic-dashboard .mystic-btn {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(224, 192, 151, 0.3);
+      color: #e0c097;
+      padding: 8px 18px;
+      font-size: 0.9rem;
+      border-radius: 20px;
+      cursor: pointer;
+      font-family: var(--font-body);
+      transition: all 0.3s ease;
+    }
+
+    .mystic-dashboard .mystic-btn:hover {
+      box-shadow: 0 0 15px rgba(138, 43, 226, 0.5);
+      border-color: #e0c097;
+      color: #ffffff;
+      transform: translateY(-1px);
+    }
+
+    .mystic-dashboard .mystic-btn.active {
+      background: linear-gradient(135deg, rgba(224, 192, 151, 0.2) 0%, rgba(138, 43, 226, 0.15) 100%);
+      border-color: #e0c097;
+      color: #ffffff;
+      box-shadow: 0 0 10px rgba(224, 192, 151, 0.15);
+    }
+
+    .mystic-dashboard #status-bar {
+      border-top: 1px solid rgba(224, 192, 151, 0.15);
+      padding-top: 10px;
+    }
+
+    .status-content {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: #e0c097;
+      box-shadow: 0 0 8px #e0c097;
+    }
+
+    .status-dot.status-loading {
+      background-color: #e0c097;
+      box-shadow: 0 0 8px #e0c097;
+    }
+
+    .status-dot.status-success {
+      background-color: #2ec4b6;
+      box-shadow: 0 0 8px #2ec4b6;
+    }
+
+    .status-dot.status-error {
+      background-color: #e71d36;
+      box-shadow: 0 0 8px #e71d36;
+    }
+
+    .status-text {
+      font-size: 0.85rem;
+      color: #e0c097;
+    }
+
+    .animate-pulse {
+      animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+
+    /* 🔮 塔罗牌释义玻璃拟态弹窗 */
+    #interpretation-modal {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%) scale(0.9);
+      width: 440px;
+      max-width: 90%;
+      max-height: 80vh;
+      border-radius: 18px;
+      padding: 30px;
+      z-index: 1000;
+      color: var(--color-text-main);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.5s cubic-bezier(0.25, 1, 0.5, 1);
+    }
+
+    #interpretation-modal.show {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    #interpretation-modal .close-btn {
+      position: absolute;
+      top: -20px;
+      background: var(--color-bg-deep);
+      border: 1px solid var(--color-gold);
+      color: var(--color-gold);
+      padding: 6px 18px;
+      font-size: 0.9rem;
+      border-radius: 20px;
+      cursor: pointer;
+      font-family: var(--font-title);
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5), 0 0 10px var(--color-gold-glow);
+      transition: all 0.3s ease;
+    }
+
+    #interpretation-modal .close-btn:hover {
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6), 0 0 20px var(--color-gold);
+      color: #ffffff;
+      transform: translateY(-1px);
+    }
+
+    #interpretation-modal .modal-content {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .card-details-header {
+      text-align: center;
+      margin-top: 10px;
+      margin-bottom: 15px;
+    }
+
+    .card-name-en {
+      font-family: var(--font-title);
+      font-size: 1.6rem;
+      color: var(--color-gold);
+      text-shadow: 0 0 10px var(--color-gold-glow);
+      letter-spacing: 2px;
+      margin-bottom: 4px;
+    }
+
+    .card-name-cn {
+      font-family: var(--font-body);
+      font-size: 1.2rem;
+      color: var(--color-gold-light);
+      letter-spacing: 1px;
+    }
+
+    #interpretation-modal .divider {
+      width: 60%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent 0%, rgba(201, 168, 76, 0.5) 50%, transparent 100%);
+      margin-bottom: 20px;
+    }
+
+    .modal-body-scroll {
+      width: 100%;
+      overflow-y: auto;
+      max-height: 45vh;
+      padding-right: 8px;
+      margin-bottom: 20px;
+    }
+
+    /* 自定义滚动条 */
+    .modal-body-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .modal-body-scroll::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .modal-body-scroll::-webkit-scrollbar-thumb {
+      background: var(--color-gold);
+      border-radius: 2px;
+    }
+
+    .meaning-section, .guidance-section {
+      width: 100%;
+      margin-bottom: 20px;
+      text-align: left;
+    }
+
+    .meaning-section h4, .guidance-section h4 {
+      font-family: var(--font-title);
+      font-size: 0.95rem;
+      color: var(--color-gold);
+      margin-bottom: 8px;
+      letter-spacing: 1px;
+    }
+
+    .card-meaning, .card-guidance {
+      font-family: var(--font-body);
+      font-size: 1.05rem;
+      line-height: 1.6;
+      color: var(--color-text-main);
+      background: rgba(255, 255, 255, 0.02);
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.03);
+    }
+
+    .modal-footer {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+    }
+
+    .mystic-action-btn {
+      background: linear-gradient(135deg, rgba(201, 168, 76, 0.15) 0%, rgba(138, 43, 226, 0.12) 100%);
+      border: 1px solid var(--color-gold);
+      color: var(--color-gold-light);
+      padding: 10px 30px;
+      font-size: 1rem;
+      border-radius: 24px;
+      cursor: pointer;
+      font-family: var(--font-body);
+      transition: all 0.3s ease;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    }
+
+    .mystic-action-btn:hover {
+      box-shadow: 0 6px 20px rgba(138, 43, 226, 0.3);
+      border-color: #ffffff;
+      color: #ffffff;
+      transform: translateY(-1px);
+    }
+
+    /* ── 三张牌结果展示 ── */
+    .three-cards-display { display: flex; flex-direction: column; gap: 0; }
+    .card-result-item { padding: 16px 4px; }
+    .card-result-label {
+      font-family: var(--font-title); font-size: 0.75rem; letter-spacing: 0.2em;
+      color: var(--color-gold); opacity: 0.7; text-transform: uppercase; margin-bottom: 4px;
+    }
+    .card-result-name-en {
+      font-family: var(--font-title); font-size: 1.1rem;
+      color: var(--color-gold); text-shadow: 0 0 10px var(--color-gold-glow); margin-bottom: 2px;
+    }
+    .card-result-name-cn {
+      font-size: 0.95rem; color: var(--color-text-muted); margin-bottom: 10px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .position-badge {
+      font-size: 0.7rem; padding: 2px 8px; border-radius: 20px; font-weight: bold;
+    }
+    .position-badge.upright { background: rgba(201,168,76,0.2); color: var(--color-gold); border: 1px solid var(--color-gold); }
+    .position-badge.reversed { background: rgba(180,100,180,0.2); color: #c084fc; border: 1px solid #c084fc; }
+    .card-result-meaning {
+      font-size: 0.88rem; color: var(--color-text); line-height: 1.7;
+      background: rgba(255,255,255,0.03); border-left: 2px solid var(--color-gold);
+      padding: 8px 12px; border-radius: 0 8px 8px 0; margin-bottom: 10px;
+    }
+    .card-result-guidance {
+      font-size: 0.85rem; color: var(--color-text-muted); line-height: 1.6; font-style: italic;
+    }
+    .card-divider {
+      height: 1px; background: linear-gradient(90deg, transparent, rgba(201,168,76,0.3), transparent);
+      margin: 4px 0;
+    }
+    .modal-title { font-family: var(--font-title); font-size: 1.3rem; color: var(--color-gold); margin: 0; }
+    .modal-subtitle { font-size: 0.8rem; color: var(--color-text-muted); margin: 4px 0 0; letter-spacing: 0.3em; }
+  </style>
+</head>
+<body>
+  <!-- WebGL Canvas 渲染容器 -->
+  <div id="webgl-container"></div>
+
+  <!-- 顶部标题区 -->
+  <header class="app-header glass-header">
+    <h1 class="main-title">✦ 塔罗法阵 ✦</h1>
+    <p class="sub-title">Tarot WebGL Ring</p>
+  </header>
+
+  <!-- 右下角悬浮：窥天之镜 (Webcam) -->
+  <section id="video-container" class="magic-mirror glass-panel">
+    <div class="rune-ring"></div>
+    <div class="video-wrapper">
+      <video id="input_video" autoplay playsinline></video>
+      <canvas id="output_canvas"></canvas>
+      
+      <!-- 巫师帽魔法道具 -->
+      <svg id="wizard-hat" style="position: absolute; display: none; z-index: 100; pointer-events: none; width: 100px; height: 100px;" viewBox="0 0 100 100">
+        <path d="M50,8 L20,74 L80,74 Z" fill="#3b0764" stroke="#c9a84c" stroke-width="1.8" />
+        <path d="M26,62 L74,62 L76,68 L24,68 Z" fill="#c9a84c" />
+        <ellipse cx="50" cy="74" rx="42" ry="7" fill="#1e1b4b" stroke="#c9a84c" stroke-width="1.8" />
+        <rect x="44" y="60" width="12" height="10" fill="#f3e5ab" stroke="#b38728" stroke-width="1" />
+        <polygon points="50,22 52,27 57,27 53,30 55,35 50,32 45,35 47,30 43,27 48,27" fill="#f3e5ab" />
+        <polygon points="36,42 37,45 40,45 38,47 39,50 36,48 33,50 34,47 32,45 35,45" fill="#f3e5ab" />
+        <polygon points="64,42 65,45 68,45 66,47 67,50 64,48 61,50 62,47 60,45 63,45" fill="#f3e5ab" />
+      </svg>
+
+      <div class="video-overlay-msg">
+        <div class="mystic-icon">👁️</div>
+        <p>开启星镜...</p>
+      </div>
+
+      <!-- 识别状态手势进度环 -->
+      <div class="gesture-loader" style="display: none;">
+        <svg class="loader-svg" viewBox="0 0 36 36">
+          <path class="loader-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+          <path class="loader-progress" stroke-dasharray="0, 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+        </svg>
+        <span class="loader-text">召唤中...</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 🔮 塔罗牌释义玻璃拟态弹窗 -->
+  <div id="interpretation-modal" class="glass-panel">
+    <div class="modal-content">
+      <div class="card-details-header">
+        <h2 class="modal-title">✦ 命运三牌阵 ✦</h2>
+        <p class="modal-subtitle">过去 · 现在 · 未来</p>
+      </div>
+      <div class="divider"></div>
+      <div class="modal-body-scroll">
+        <div id="three-cards-display" class="three-cards-display"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="mystic-action-btn" id="btn-restart-reading">🔄 重新洗牌占卜</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🖐️ 手势调试控制台 Overlay -->
+  <div id="gesture-debug-overlay" class="glass-panel" style="position: fixed; left: 25px; top: 120px; width: 220px; border-radius: 12px; padding: 12px; z-index: 100; font-family: var(--font-body); display: flex; flex-direction: column; gap: 8px;">
+    <div style="font-family: var(--font-title); font-size: 0.9rem; color: var(--color-gold); border-bottom: 1px solid rgba(201,168,76,0.3); padding-bottom: 4px; display: flex; justify-content: space-between; align-items: center;">
+      <span>手势灵能星镜</span>
+      <span style="font-size: 0.7rem; color: #2ec4b6;">LIVE</span>
+    </div>
+    <div style="font-size: 0.85rem; color: var(--color-text-muted); display: flex; justify-content: space-between;">
+      <span>手部追踪:</span>
+      <span id="debug-hand-detected" class="status-text" style="color: #e71d36; font-weight: bold;">丢失</span>
+    </div>
+    <div style="font-size: 0.85rem; color: var(--color-text-muted); display: flex; justify-content: space-between;">
+      <span>当前手势:</span>
+      <span id="debug-current-gesture" class="gesture-name" style="color: var(--color-gold-light); font-weight: bold; text-shadow: 0 0 5px var(--color-gold-glow);">NONE</span>
+    </div>
+    <div style="font-size: 0.85rem; color: var(--color-text-muted); display: flex; justify-content: space-between;">
+      <span>位移速度 (X):</span>
+      <span id="debug-hand-speed" class="speed-x" style="color: #ffffff; font-family: monospace;">0.00</span>
+    </div>
+  </div>
+
+  <!-- 左下角悬浮：控制面板与状态栏 -->
+  <div class="mystic-dashboard glass-panel">
+    <div class="controls-container">
+      <button class="mystic-btn active" id="btn-single">单张指引</button>
+      <button class="mystic-btn" id="btn-time">时间之流</button>
+      <button class="mystic-btn" id="btn-relation">关系合盘</button>
+    </div>
+    
+    <footer id="status-bar">
+      <div class="status-content">
+        <span class="status-dot animate-pulse"></span>
+        <span class="status-text">系统初始化，正在载入秘典...</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 引入 MediaPipe CDN 依赖 -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  
+  <script>
+    // ==========================================================================
+    // ⚙️ DOM 元素与全局状态
+    // ==========================================================================
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const videoOverlay = document.querySelector('.video-overlay-msg');
+    const statusDot = document.querySelector('.status-dot');
+    const statusText = document.querySelector('.status-text');
+    const wizardHat = document.getElementById('wizard-hat');
+    const gestureLoader = document.querySelector('.gesture-loader');
+    const loaderProgressPath = document.querySelector('.loader-progress');
+
+    let modelLoaded = false;
+    let cameraActive = false;
+    let audioCtx = null;
+
+    // ==========================================================================
+    // 🎵 1. Web Audio API 音效合成引擎
+    // ==========================================================================
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+    }
+
+    function playSynthShuffle() {
+      initAudio();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      
+      const bufferSize = audioCtx.sampleRate * 0.05;
+      const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const data = buffer.getChannelData(0);
+      
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      
+      const noiseNode = audioCtx.createBufferSource();
+      noiseNode.buffer = buffer;
+      
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1100;
+      filter.Q.value = 2.5;
+      
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+      
+      noiseNode.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      
+      noiseNode.start();
+    }
+
+    function updateStatus(message, type = 'loading') {
+      statusText.textContent = message;
+      statusDot.className = 'status-dot';
+      
+      switch(type) {
+        case 'loading':
+          statusDot.classList.add('status-loading', 'animate-pulse');
+          break;
+        case 'success':
+          statusDot.classList.add('status-success');
+          break;
+        case 'error':
+          statusDot.classList.add('status-error');
+          break;
+      }
+    }
+
+    function handleCameraError(error) {
+      console.error("❌ 摄像头开启失败:", error);
+      updateStatus("镜影唤醒失败！请在地址栏允许摄像头权限。", "error");
+      if (videoOverlay) {
+        const overlayText = videoOverlay.querySelector('p');
+        const overlayIcon = videoOverlay.querySelector('.mystic-icon');
+        if (overlayText) overlayText.innerHTML = "镜面蒙尘，无法连接。<br>请在浏览器地址栏左侧授予摄像头权限。";
+        if (overlayIcon) {
+          overlayIcon.textContent = "⚠️";
+          overlayIcon.style.color = "#e71d36";
+        }
+      }
+    }
+
+    function syncCanvasSize() {
+      if (videoElement.videoWidth) {
+        canvasElement.width = videoElement.videoWidth;
+        canvasElement.height = videoElement.videoHeight;
+      } else {
+        canvasElement.width = 640;
+        canvasElement.height = 480;
+      }
+    }
+    videoElement.addEventListener('loadedmetadata', syncCanvasSize);
+    window.addEventListener('resize', syncCanvasSize);
+
+    // ==========================================================================
+    // 🪐 2. Three.js (WebGL) 渲染模块
+    // ==========================================================================
+    let renderer, scene, camera;
+    let bgScene, bgCamera, bgMaterial;
+    let cardRingGroup, instancedMesh, backMaterial, starsMaterial;
+    let clock = new THREE.Clock();
+
+    // 交互拖拽状态
+    let isDragging = false;
+    let previousPointerX = 0;
+    let dragVelocity = 0;
+
+    // ==========================================================================
+    // 🔮 占卜与手势交互全局状态
+    // ==========================================================================
+    let N = 78;
+    let cardGeometry;
+    let scale = 0.72;
+    let radius = 144;
+    let tilt = 15 * Math.PI / 180;
+    const dummy = new THREE.Object3D();
+
+    let tarotDatabase = null;
+    let raycaster = new THREE.Raycaster();
+    let mouse = new THREE.Vector2(-1, -1);
+    let hoveredIndex = -1;
+    let lastHoveredIndex = -1; // 记录握拳前最后一次悬停的牌
+    let isDrawingCard = false;
+    let drawnMesh = null;
+    let drawnIndex = -1;
+    let drawnIsReversed = false;
+    let drawnCardData = null;
+    // 三张牌连抽状态
+    let drawnCards = [];
+    const totalCardsToDraw = 3;
+    const cardLabels = ['过去', '现在', '未来'];
+    
+    let animationState = "none"; // "none" | "flying_in" | "flipping" | "showing" | "flying_out"
+    let animationProgress = 0;
+    let originalPosition = new THREE.Vector3();
+    let originalRotation = new THREE.Euler();
+    const originalMatrix = new THREE.Matrix4();
+    
+    let fistChargeActive = false;
+    let fistChargeStartTime = 0;
+    const fistChargeDuration = 600;
+    let fistFrameCount = 0;   // 连续握拳帧数
+    let fistMissCount = 0;    // 连续未识别帧数（容忍抖动）
+
+    // 手势识别追踪状态与冷却时间
+    let handHistory = [];
+    let lastSwipeTime = 0;
+    let currentGesture = "NONE";
+
+    // ==========================================================================
+    // 🎵 1.5 额外音效合成引擎扩展
+    // ==========================================================================
+    function playSynthHover() {
+      initAudio();
+      if (!audioCtx || audioCtx.state === 'suspended') return;
+      
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(320, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(650, audioCtx.currentTime + 0.1);
+      
+      gain.gain.setValueAtTime(0.03, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+      
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.11);
+    }
+
+    function playSynthDraw() {
+      initAudio();
+      if (!audioCtx || audioCtx.state === 'suspended') return;
+      
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(220, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(800, audioCtx.currentTime + 0.55);
+      
+      gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.55);
+      
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.56);
+    }
+
+    function playSynthFlip() {
+      initAudio();
+      if (!audioCtx || audioCtx.state === 'suspended') return;
+      
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(580, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(280, audioCtx.currentTime + 0.35);
+      
+      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+      
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.36);
+    }
+
+    // ==========================================================================
+    // 📖 1.6 数据加载与释义控制器
+    // ==========================================================================
+    function loadTarotData() {
+      fetch('tarot.json')
+        .then(res => res.json())
+        .then(data => {
+          tarotDatabase = data.cards;
+          console.log("🔮 塔罗秘典已成功载入，共计", tarotDatabase.length, "张大阿卡纳");
+          updateStatus("秘典已开启，请抚摸法阵或开始抽卡", "success");
+        })
+        .catch(err => {
+          console.error("无法载入塔罗数据库:", err);
+          updateStatus("秘典载入失败，请检查配置文件！", "error");
+        });
+    }
+
+    // ==========================================================================
+    // 🎨 1.7 Canvas 动态牌面渲染贴图生成器
+    // ==========================================================================
+    function createCardFrontTexture(cardData, isReversed) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 872;
+      const ctx = canvas.getContext('2d');
+      
+      // 1. 渐变背景 (深海幽蓝/紫色系)
+      const grad = ctx.createLinearGradient(0, 0, 0, 872);
+      grad.addColorStop(0, '#0a051d');
+      grad.addColorStop(0.5, '#05030f');
+      grad.addColorStop(1, '#0e0b1c');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 872);
+      
+      // 2. 烫金双边框
+      const goldColor = '#c5a045';
+      ctx.strokeStyle = goldColor;
+      ctx.lineWidth = 4.0;
+      
+      // 外框
+      ctx.strokeRect(15, 15, 512 - 30, 872 - 30);
+      
+      // 内边框
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(25, 25, 512 - 50, 872 - 50);
+      
+      // 四角装饰小环
+      const b2 = 30;
+      const corners = [
+        [b2, b2], [512 - b2, b2], [b2, 872 - b2], [512 - b2, 872 - b2]
+      ];
+      corners.forEach(([cx, cy]) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+      
+      // 3. 牌面内容绘制
+      if (cardData) {
+        ctx.save();
+        
+        // 如果是逆位，需要翻转 Canvas 绘制牌面内容
+        if (isReversed) {
+          ctx.translate(256, 436);
+          ctx.rotate(Math.PI);
+          ctx.translate(-256, -436);
+        }
+        
+        // A. 顶部：罗马数字
+        ctx.fillStyle = '#f3e5ab';
+        ctx.shadowColor = 'rgba(201, 168, 76, 0.5)';
+        ctx.shadowBlur = 6;
+        ctx.font = "normal 32px 'Cinzel Decorative', Georgia, serif";
+        ctx.textAlign = 'center';
+        ctx.fillText(cardData.number_roman, 256, 95);
+        
+        // B. 中间：绘制神秘学图形
+        drawMysticIcon(ctx, 256, 400, cardData.number);
+        
+        // C. 底部：中英文名称
+        ctx.shadowBlur = 4;
+        ctx.fillStyle = goldColor;
+        ctx.font = "bold 38px 'Cinzel Decorative', Georgia, serif";
+        ctx.fillText(cardData.name_en.toUpperCase(), 256, 740);
+        
+        ctx.fillStyle = '#f3e5ab';
+        ctx.font = "600 32px 'Cormorant Garamond', sans-serif";
+        ctx.fillText(cardData.name_cn, 256, 790);
+        
+        ctx.restore();
+      }
+      
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      return texture;
+    }
+
+    function drawMysticIcon(ctx, x, y, number) {
+      ctx.save();
+      ctx.strokeStyle = '#c5a045';
+      ctx.fillStyle = '#c5a045';
+      ctx.shadowColor = 'rgba(201, 168, 76, 0.4)';
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 2.5;
+
+      ctx.beginPath();
+      switch(parseInt(number)) {
+        case 0: // Fool: Spiral
+          ctx.arc(x, y, 40, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          for (let i = 0; i < 30; i++) {
+            let angle = 0.25 * i;
+            let r = 1.3 * i;
+            ctx.lineTo(x + Math.cos(angle) * r, y + Math.sin(angle) * r);
+          }
+          ctx.stroke();
+          break;
+        case 1: // Magician: Infinity symbol
+          ctx.beginPath();
+          for (let a = 0; a < Math.PI * 2; a += 0.05) {
+            let r = 50 * Math.cos(a) / (1 + Math.sin(a)*Math.sin(a));
+            let px = r;
+            let py = r * Math.sin(a);
+            if (a === 0) ctx.moveTo(x + px, y + py);
+            else ctx.lineTo(x + px, y + py);
+          }
+          ctx.closePath();
+          ctx.stroke();
+          break;
+        case 2: // High Priestess: Triple Moon
+          ctx.beginPath();
+          ctx.arc(x - 32, y, 25, -Math.PI/2, Math.PI/2, false);
+          ctx.arc(x - 20, y, 25, Math.PI/2, -Math.PI/2, true);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x, y, 25, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x + 32, y, 25, -Math.PI/2, Math.PI/2, true);
+          ctx.arc(x + 20, y, 25, Math.PI/2, -Math.PI/2, false);
+          ctx.closePath();
+          ctx.stroke();
+          break;
+        case 3: // Empress: Heart Shield
+          ctx.moveTo(x, y - 40);
+          ctx.bezierCurveTo(x + 40, y - 40, x + 40, y + 10, x, y + 45);
+          ctx.bezierCurveTo(x - 40, y + 10, x - 40, y - 40, x, y - 40);
+          ctx.stroke();
+          drawStar(ctx, x, y - 2, 8, 16, 7);
+          break;
+        case 4: // Emperor: Crown
+          ctx.moveTo(x - 35, y + 25);
+          ctx.lineTo(x - 35, y - 25);
+          ctx.lineTo(x - 18, y - 5);
+          ctx.lineTo(x, y - 35);
+          ctx.lineTo(x + 18, y - 5);
+          ctx.lineTo(x + 35, y - 25);
+          ctx.lineTo(x + 35, y + 25);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - 35, y + 15);
+          ctx.lineTo(x + 35, y + 15);
+          ctx.stroke();
+          break;
+        case 5: // Hierophant: Papal Cross
+          ctx.moveTo(x, y - 45);
+          ctx.lineTo(x, y + 45);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - 30, y - 25); ctx.lineTo(x + 30, y - 25);
+          ctx.moveTo(x - 20, y);      ctx.lineTo(x + 20, y);
+          ctx.moveTo(x - 10, y + 25); ctx.lineTo(x + 10, y + 25);
+          ctx.stroke();
+          break;
+        case 6: // Lovers: Intersecting Triangles
+          ctx.moveTo(x, y - 35);
+          ctx.lineTo(x + 30, y + 20);
+          ctx.lineTo(x - 30, y + 20);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, y + 35);
+          ctx.lineTo(x + 30, y - 20);
+          ctx.lineTo(x - 30, y - 20);
+          ctx.closePath();
+          ctx.stroke();
+          break;
+        case 7: // Chariot: Winged Star
+          ctx.strokeRect(x - 25, y - 25, 50, 50);
+          drawStar(ctx, x, y, 8, 22, 9);
+          break;
+        case 8: // Strength: Lion claw / Infinity loop
+          ctx.beginPath();
+          for (let a = 0; a < Math.PI * 2; a += 0.05) {
+            let r = 25 * Math.cos(a) / (1 + Math.sin(a)*Math.sin(a));
+            ctx.lineTo(x + r, y - 20 + r * Math.sin(a));
+          }
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x, y + 15, 20, 0, Math.PI, false);
+          ctx.moveTo(x - 20, y + 15);
+          ctx.lineTo(x, y - 2);
+          ctx.lineTo(x + 20, y + 15);
+          ctx.stroke();
+          break;
+        case 9: // Hermit: Hexagram Lantern
+          ctx.moveTo(x, y - 35);
+          ctx.lineTo(x + 25, y - 15);
+          ctx.lineTo(x + 25, y + 15);
+          ctx.lineTo(x, y + 35);
+          ctx.lineTo(x - 25, y + 15);
+          ctx.lineTo(x - 25, y - 15);
+          ctx.closePath();
+          ctx.stroke();
+          drawStar(ctx, x, y, 6, 12, 5);
+          break;
+        case 10: // Wheel of Fortune: Spoke Wheel
+          ctx.arc(x, y, 35, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x, y, 12, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+            ctx.moveTo(x + Math.cos(a) * 12, y + Math.sin(a) * 12);
+            ctx.lineTo(x + Math.cos(a) * 35, y + Math.sin(a) * 35);
+          }
+          ctx.stroke();
+          break;
+        case 11: // Justice: Scales
+          ctx.moveTo(x - 30, y + 12);
+          ctx.lineTo(x + 30, y + 12);
+          ctx.moveTo(x, y - 25);
+          ctx.lineTo(x, y + 12);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - 30, y + 12);
+          ctx.lineTo(x - 45, y + 32);
+          ctx.lineTo(x - 15, y + 32);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x + 30, y + 12);
+          ctx.lineTo(x + 15, y + 32);
+          ctx.lineTo(x + 45, y + 32);
+          ctx.closePath();
+          ctx.stroke();
+          break;
+        case 12: // Hanged Man: Cross & Triangle
+          ctx.moveTo(x, y - 35);
+          ctx.lineTo(x, y + 25);
+          ctx.moveTo(x - 20, y - 15);
+          ctx.lineTo(x + 20, y - 15);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, y + 25);
+          ctx.lineTo(x - 25, y - 15);
+          ctx.lineTo(x + 25, y - 15);
+          ctx.closePath();
+          ctx.stroke();
+          break;
+        case 13: // Death: Skull (Abstract) / Scythe
+          ctx.arc(x, y - 10, 15, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, y + 5);
+          ctx.lineTo(x, y + 35);
+          ctx.moveTo(x - 20, y + 15);
+          ctx.lineTo(x + 20, y + 15);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x + 15, y - 15, 30, Math.PI, Math.PI * 1.55);
+          ctx.stroke();
+          break;
+        case 14: // Temperance: Water flow
+          ctx.moveTo(x - 15, y - 25);
+          ctx.lineTo(x + 15, y - 25);
+          ctx.lineTo(x + 5, y - 10);
+          ctx.lineTo(x + 5, y - 5);
+          ctx.lineTo(x + 10, y - 5);
+          ctx.lineTo(x - 10, y - 5);
+          ctx.lineTo(x - 5, y - 5);
+          ctx.lineTo(x - 5, y - 10);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - 15, y + 25);
+          ctx.lineTo(x + 15, y + 25);
+          ctx.lineTo(x + 5, y + 10);
+          ctx.lineTo(x + 5, y + 5);
+          ctx.lineTo(x + 10, y + 5);
+          ctx.lineTo(x - 10, y + 5);
+          ctx.lineTo(x - 5, y + 5);
+          ctx.lineTo(x - 5, y + 10);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, y - 10);
+          ctx.bezierCurveTo(x - 15, y, x + 15, y, x, y + 10);
+          ctx.stroke();
+          break;
+        case 15: // Devil: Pentagram
+          ctx.arc(x, y, 35, 0, Math.PI * 2);
+          ctx.stroke();
+          drawStar(ctx, x, y, 5, 28, 11, true);
+          break;
+        case 16: // Tower: Ruined castle tower
+          ctx.moveTo(x - 15, y + 35);
+          ctx.lineTo(x - 8, y - 20);
+          ctx.lineTo(x + 8, y - 20);
+          ctx.lineTo(x + 15, y + 35);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - 5, y - 40);
+          ctx.lineTo(x + 10, y - 20);
+          ctx.lineTo(x - 8, y);
+          ctx.lineTo(x + 5, y + 25);
+          ctx.stroke();
+          break;
+        case 17: // Star: Astrolabe star
+          drawStar(ctx, x, y, 8, 35, 12);
+          drawStar(ctx, x - 35, y - 35, 4, 8, 3);
+          drawStar(ctx, x + 35, y - 35, 4, 8, 3);
+          drawStar(ctx, x - 35, y + 35, 4, 8, 3);
+          drawStar(ctx, x + 35, y + 35, 4, 8, 3);
+          break;
+        case 18: // Moon: Twin Crescent
+          ctx.arc(x - 8, y, 35, -Math.PI / 2, Math.PI / 2, false);
+          ctx.arc(x + 5, y, 35, Math.PI / 2, -Math.PI / 2, true);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - 30, y - 8); ctx.lineTo(x - 50, y - 12);
+          ctx.moveTo(x - 30, y + 8); ctx.lineTo(x - 50, y + 12);
+          ctx.stroke();
+          break;
+        case 19: // Sun: Radiant Geometry Sun
+          ctx.arc(x, y, 22, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let i = 0; i < 12; i++) {
+            let angle = (i / 12) * Math.PI * 2;
+            let r1 = 25;
+            let r2 = i % 2 === 0 ? 42 : 32;
+            ctx.beginPath();
+            ctx.moveTo(x + Math.cos(angle) * r1, y + Math.sin(angle) * r1);
+            ctx.lineTo(x + Math.cos(angle) * r2, y + Math.sin(angle) * r2);
+            ctx.stroke();
+          }
+          break;
+        case 20: // Judgement: Angel wings
+          ctx.moveTo(x, y + 15);
+          ctx.bezierCurveTo(x - 20, y - 25, x - 40, y - 10, x - 45, y + 18);
+          ctx.bezierCurveTo(x - 25, y + 25, x - 5, y + 22, x, y + 15);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, y + 15);
+          ctx.bezierCurveTo(x + 20, y - 25, x + 40, y - 10, x + 45, y + 18);
+          ctx.bezierCurveTo(x + 25, y + 25, x + 5, y + 22, x, y + 15);
+          ctx.stroke();
+          break;
+        case 21: // World: Laurel wreath star
+          ctx.arc(x, y, 35, 0, Math.PI * 2);
+          ctx.stroke();
+          drawStar(ctx, x, y, 6, 18, 8);
+          break;
+        default:
+          ctx.arc(x, y, 30, 0, Math.PI * 2);
+          ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawStar(ctx, cx, cy, spikes, outerRadius, innerRadius, inverted = false) {
+      let rot = inverted ? Math.PI : -Math.PI / 2;
+      let x = cx;
+      let y = cy;
+      let step = Math.PI / spikes;
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - outerRadius);
+      for (let i = 0; i < spikes; i++) {
+        x = cx + Math.cos(rot) * outerRadius;
+        y = cy + Math.sin(rot) * outerRadius;
+        ctx.lineTo(x, y);
+        rot += step;
+
+        x = cx + Math.cos(rot) * innerRadius;
+        y = cy + Math.sin(rot) * innerRadius;
+        ctx.lineTo(x, y);
+        rot += step;
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    // ==========================================================================
+    // 🔍 1.8 射线碰撞悬停检测与实例变化
+    // ==========================================================================
+    function checkRaycast() {
+      if (isDrawingCard || !instancedMesh) return;
+      
+      raycaster.setFromCamera(mouse, camera);
+      const intersects = raycaster.intersectObject(instancedMesh);
+      
+      let newHoveredIndex = -1;
+      if (intersects.length > 0) {
+        newHoveredIndex = intersects[0].instanceId;
+      }
+      
+      if (newHoveredIndex !== hoveredIndex) {
+        if (hoveredIndex !== -1) {
+          updateCardInstanceTransform(hoveredIndex, false);
+        }
+        if (newHoveredIndex !== -1) {
+          updateCardInstanceTransform(newHoveredIndex, true);
+          playSynthHover();
+          lastHoveredIndex = newHoveredIndex; // 记录最后悬停的牌
+        }
+        hoveredIndex = newHoveredIndex;
+        instancedMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    function updateCardInstanceTransform(index, isHovered) {
+      const angle = (index / N) * Math.PI * 2;
+      const hRadius = isHovered ? radius + 15 : radius; // 悬停浮出 15 像素
+      const hScale = isHovered ? scale * 1.08 : scale;  // 悬停放大 8%
+      
+      dummy.scale.set(hScale, hScale, hScale);
+      dummy.position.set(
+        Math.sin(angle) * hRadius,
+        (116 / 2) * Math.cos(tilt) * hScale,
+        Math.cos(angle) * hRadius
+      );
+      dummy.lookAt(0, dummy.position.y, 0);
+      dummy.rotateY(Math.PI);
+      dummy.rotateX(-tilt);
+      
+      dummy.updateMatrix();
+      instancedMesh.setMatrixAt(index, dummy.matrix);
+    }
+
+    // ==========================================================================
+    // 🃏 1.9 抽卡、飞行及 3D 翻转动画控制器
+    // ==========================================================================
+    function startDrawCard(cardId) {
+      console.log("🔮 startDrawCard called, cardId=", cardId, "isDrawingCard=", isDrawingCard, "tarotDatabase=", tarotDatabase ? tarotDatabase.length : 'NULL', "instancedMesh=", !!instancedMesh);
+      if (isDrawingCard || !tarotDatabase || tarotDatabase.length === 0) {
+        console.warn("❌ startDrawCard 被拦截! isDrawingCard=", isDrawingCard, "tarotDatabase=", tarotDatabase);
+        return;
+      }
+      isDrawingCard = true;
+      drawnIndex = cardId;
+      
+      // 1. 播放抽卡音效
+      playSynthDraw();
+      const remaining = totalCardsToDraw - drawnCards.length;
+      updateStatus(`正在感应第 ${drawnCards.length + 1} 张牌，还需抽取 ${remaining} 张...`, "loading");
+      
+      // 2. 随机抽取并计算正逆位（避免重复牌）
+      const usedIds = drawnCards.map(c => c.dataIndex);
+      let cardDataIndex = cardId % tarotDatabase.length;
+      if (usedIds.includes(cardDataIndex)) {
+        cardDataIndex = (cardDataIndex + 1) % tarotDatabase.length;
+      }
+      drawnCardData = tarotDatabase[cardDataIndex];
+      drawnIsReversed = Math.random() < 0.35;
+      
+      // 3. 提取原实例矩阵
+      instancedMesh.getMatrixAt(cardId, originalMatrix);
+      const pos = new THREE.Vector3();
+      const rot = new THREE.Quaternion();
+      const scl = new THREE.Vector3();
+      originalMatrix.decompose(pos, rot, scl);
+      
+      originalPosition.copy(pos);
+      originalRotation.setFromQuaternion(rot);
+      
+      // 4. 将实例在 InstancedMesh 中隐身
+      dummy.scale.set(0, 0, 0);
+      dummy.position.set(0, -9999, 0);
+      dummy.updateMatrix();
+      instancedMesh.setMatrixAt(cardId, dummy.matrix);
+      instancedMesh.instanceMatrix.needsUpdate = true;
+      
+      // 5. 组装独立的飞行动画 3D 卡牌 Mesh
+      const frontTex = createCardFrontTexture(drawnCardData, drawnIsReversed);
+      const frontMaterial = new THREE.MeshStandardMaterial({
+        map: frontTex,
+        roughness: 0.15,
+        metalness: 0.2
+      });
+      const goldEdgeMaterial = new THREE.MeshStandardMaterial({
+        color: 0xdfb859,
+        roughness: 0.08,
+        metalness: 0.95
+      });
+      
+      const materials = [
+        goldEdgeMaterial, // X+
+        goldEdgeMaterial, // X-
+        goldEdgeMaterial, // Y+
+        goldEdgeMaterial, // Y-
+        frontMaterial,    // Z+ (正面牌面)
+        backMaterial      // Z- (背面相机空间着色器)
+      ];
+      
+      drawnMesh = new THREE.Mesh(cardGeometry, materials);
+      drawnMesh.position.copy(pos);
+      drawnMesh.quaternion.copy(rot);
+      drawnMesh.scale.set(scale, scale, scale);
+      
+      scene.add(drawnMesh);
+      
+      // 6. 激活飞行状态
+      animationState = "flying_in";
+      animationProgress = 0;
+    }
+
+    function updateDrawCardAnimation() {
+      if (!isDrawingCard || !drawnMesh) return;
+      
+      const animSpeed = 0.038; // 缓动速度控制
+      
+      if (animationState === "flying_in") {
+        animationProgress += animSpeed;
+        if (animationProgress >= 1.0) {
+          animationProgress = 1.0;
+          animationState = "flipping";
+          animationProgress = 0;
+          playSynthFlip();
+        }
+        
+        // 飞行位置插值：飞往镜头前下方最佳观察点 (0, 92, 114)
+        drawnMesh.position.lerpVectors(originalPosition, new THREE.Vector3(0, 92, 114), animationProgress);
+        
+        // 飞行旋转插值：朝向摄像机且牌背朝外 (Y轴旋转 PI 弧度)
+        const targetRotQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-26.57 * Math.PI / 180, Math.PI, 0));
+        drawnMesh.quaternion.slerpQuaternions(
+          new THREE.Quaternion().setFromEuler(originalRotation),
+          targetRotQuat,
+          animationProgress
+        );
+        
+        // 缩放渐变放大到 1.1x，强化视觉聚焦
+        const currentScale = THREE.MathUtils.lerp(scale, scale * 1.12, animationProgress);
+        drawnMesh.scale.set(currentScale, currentScale, currentScale);
+      } 
+      else if (animationState === "flipping") {
+        animationProgress += animSpeed * 1.4; // 自转较快
+        if (animationProgress >= 1.0) {
+          animationProgress = 1.0;
+          animationState = "showing";
+          // 收集本次抽到的牌
+          const usedIds2 = drawnCards.map(c => c.dataIndex);
+          let idx2 = drawnIndex % tarotDatabase.length;
+          if (usedIds2.includes(idx2)) idx2 = (idx2 + 1) % tarotDatabase.length;
+          drawnCards.push({ data: drawnCardData, isReversed: drawnIsReversed, dataIndex: idx2 });
+          
+          if (drawnCards.length < totalCardsToDraw) {
+            // 还没抽够，归还这张牌，继续抽
+            scene.remove(drawnMesh);
+            drawnMesh = null;
+            instancedMesh.setMatrixAt(drawnIndex, originalMatrix);
+            instancedMesh.instanceMatrix.needsUpdate = true;
+            isDrawingCard = false;
+            animationState = "none";
+            updateStatus(`第 ${drawnCards.length} 张已定，请再次握拳抽取第 ${drawnCards.length + 1} 张`, "success");
+          } else {
+            // 抽满3张，展示弹窗
+            showInterpretationModal();
+          }
+        }
+        
+        // 沿卡片 Y 轴自转 180 度翻面
+        const startQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-26.57 * Math.PI / 180, Math.PI, 0));
+        const endQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-26.57 * Math.PI / 180, 0, 0));
+        drawnMesh.quaternion.slerpQuaternions(startQuat, endQuat, animationProgress);
+      }
+      else if (animationState === "flying_out") {
+        animationProgress += animSpeed;
+        if (animationProgress >= 1.0) {
+          animationProgress = 1.0;
+          animationState = "none";
+          
+          scene.remove(drawnMesh);
+          if (drawnMesh.geometry) drawnMesh.geometry.dispose();
+          drawnMesh = null;
+          
+          // 还原实例在 InstancedMesh 中的矩阵
+          instancedMesh.setMatrixAt(drawnIndex, originalMatrix);
+          instancedMesh.instanceMatrix.needsUpdate = true;
+          
+          drawnCards = [];
+          isDrawingCard = false;
+          updateStatus("法阵重置完毕，握拳抽取新的命运", "success");
+        }
+        
+        // 反向飞行插值
+        const targetPos = new THREE.Vector3(0, 92, 114);
+        drawnMesh.position.lerpVectors(targetPos, originalPosition, animationProgress);
+        
+        // 反向旋转插值：从正面翻转回背朝外并对齐原始角度
+        const startQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-26.57 * Math.PI / 180, 0, 0));
+        const endQuat = new THREE.Quaternion().setFromEuler(originalRotation);
+        drawnMesh.quaternion.slerpQuaternions(startQuat, endQuat, animationProgress);
+        
+        // 缩放恢复
+        const currentScale = THREE.MathUtils.lerp(scale * 1.12, scale, animationProgress);
+        drawnMesh.scale.set(currentScale, currentScale, currentScale);
+      }
+    }
+
+    function showInterpretationModal() {
+      const modal = document.getElementById('interpretation-modal');
+      const container = document.getElementById('three-cards-display');
+      container.innerHTML = '';
+      
+      drawnCards.forEach((card, i) => {
+        const d = card.data;
+        const rev = card.isReversed;
+        const meaning = rev ? d.reversed : d.upright;
+        const el = document.createElement('div');
+        el.className = 'card-result-item';
+        el.innerHTML = `
+          <div class="card-result-label">${cardLabels[i]}</div>
+          <div class="card-result-name-en">${d.name_en.toUpperCase()}</div>
+          <div class="card-result-name-cn">${d.name_cn} <span class="position-badge ${rev ? 'reversed' : 'upright'}">${rev ? '逆位' : '正位'}</span></div>
+          <div class="card-result-meaning">${meaning}</div>
+          <div class="card-result-guidance">🌟 ${d.guidance}</div>
+        `;
+        container.appendChild(el);
+        if (i < drawnCards.length - 1) {
+          const div = document.createElement('div');
+          div.className = 'card-divider';
+          container.appendChild(div);
+        }
+      });
+      
+      modal.style.display = 'flex';
+      setTimeout(() => modal.classList.add('show'), 50);
+      updateStatus("三牌阵已成，请参悟命运之意。", "success");
+    }
+
+    function hideInterpretationModal(nextAction = "return") {
+      const modal = document.getElementById('interpretation-modal');
+      modal.classList.remove('show');
+      
+      setTimeout(() => {
+        modal.style.display = 'none';
+        
+        if (nextAction === "return") {
+          animationState = "flying_out";
+          animationProgress = 0;
+          playSynthDraw(); // 归位音效
+          updateStatus("卡牌正飞回法阵...", "loading");
+        } else if (nextAction === "restart") {
+          if (drawnMesh) {
+            scene.remove(drawnMesh);
+            if (drawnMesh.geometry) drawnMesh.geometry.dispose();
+            drawnMesh = null;
+          }
+          if (drawnIndex !== -1) {
+            instancedMesh.setMatrixAt(drawnIndex, originalMatrix);
+            instancedMesh.instanceMatrix.needsUpdate = true;
+          }
+          drawnCards = [];
+          isDrawingCard = false;
+          animationState = "none";
+          
+          // 洗牌：强力推动法阵自转
+          dragVelocity = 0.42;
+          playSynthShuffle();
+          updateStatus("命运轮盘重启，星盘开始极速自转...", "success");
+        }
+      }, 500);
+    }
+
+    let prevWristX = null;
+
+    function detectGesture(landmarks) {
+      const wrist = landmarks[0];
+      const handCenter = landmarks[9];
+      const dist = (p1, p2) => Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2));
+      const baseDist = dist(wrist, handCenter);
+
+      let xSpeed = 0;
+      let swipeResult = "NONE";
+
+      // 1. 计算位移速度 (Swipe) - 记录手腕点 Landmark 0 的帧差值
+      if (prevWristX !== null) {
+        xSpeed = wrist.x - prevWristX;
+
+        const speedXEl = document.querySelector('.speed-x');
+        if (speedXEl) {
+          speedXEl.textContent = xSpeed.toFixed(3);
+        }
+
+        // 判定左右挥手 (防抖冷却 750ms)
+        const currentTime = Date.now();
+        if (currentTime - lastSwipeTime > 750) {
+          if (xSpeed > 0.025) { // 画面向右移动，即物理左挥
+            swipeResult = "SWIPE LEFT";
+            lastSwipeTime = currentTime;
+            dragVelocity = -0.35;
+            playSynthShuffle();
+            console.log("🖐️ 手势触发：SWIPE LEFT");
+          } else if (xSpeed < -0.025) { // 画面向左移动，即物理右挥
+            swipeResult = "SWIPE RIGHT";
+            lastSwipeTime = currentTime;
+            dragVelocity = 0.35;
+            playSynthShuffle();
+            console.log("🖐️ 手势触发：SWIPE RIGHT");
+          }
+        }
+      }
+      prevWristX = wrist.x;
+
+      if (swipeResult !== "NONE") {
+        return swipeResult;
+      }
+
+      // 2. 张开 (Open)：检测指尖 (8, 12, 16, 20) 是否高于指关节 (6, 10, 14, 18) —— Y轴向下
+      const isOpen = (landmarks[8].y < landmarks[6].y) &&
+                     (landmarks[12].y < landmarks[10].y) &&
+                     (landmarks[16].y < landmarks[14].y) &&
+                     (landmarks[20].y < landmarks[18].y);
+
+      if (isOpen) {
+        // 时间静止：平滑减速至旋转完全静止
+        dragVelocity *= 0.85;
+        if (Math.abs(dragVelocity) < 0.001) dragVelocity = 0;
+        return "OPEN";
+      }
+
+      // 3. 捏合 (Pinch)：检测大拇指尖 (4) 和食指尖 (8) 距离小于 0.05
+      const isPinch = dist(landmarks[4], landmarks[8]) < 0.05;
+      if (isPinch) {
+        return "PINCH";
+      }
+
+      // 4. 握拳 (Fist)：检测指尖是否靠近手掌中心 (Landmark 9)
+      const isFist = (dist(landmarks[8], handCenter) < baseDist * 1.1) &&
+                     (dist(landmarks[12], handCenter) < baseDist * 1.1) &&
+                     (dist(landmarks[16], handCenter) < baseDist * 1.1) &&
+                     (dist(landmarks[20], handCenter) < baseDist * 1.1);
+      if (isFist) {
+        return "FIST";
+      }
+
+      return "HOVER";
+    }
+
+    function detectFist(landmarks) {
+      const g = detectGesture(landmarks);
+      return g === "FIST" || g === "PINCH";
+    }
+
+    // 动态生成带有 SACRED GEOMETRY (神圣几何学符文星芒) 的高分辨率牌背 Canvas 纹理
+    function createCardBackTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 872;
+      const ctx = canvas.getContext('2d');
+
+      // 1. 宇宙星团背景
+      const grad = ctx.createRadialGradient(256, 436, 10, 256, 436, 500);
+      grad.addColorStop(0, '#0c0721'); // 极暗紫蓝
+      grad.addColorStop(0.5, '#04081c'); // 午夜蓝
+      grad.addColorStop(1, '#010208'); // 星云深黑
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 872);
+
+      // 绘制多层星云气雾
+      const nebulaColors = [
+        'rgba(99, 102, 241, 0.15)', // indigo
+        'rgba(168, 85, 247, 0.12)', // purple
+        'rgba(6, 182, 212, 0.1)',   // cyan
+        'rgba(236, 72, 153, 0.08)'   // pink
+      ];
+      for (let i = 0; i < 8; i++) {
+        const x = 120 + Math.random() * 272;
+        const y = 200 + Math.random() * 472;
+        const r = 150 + Math.random() * 200;
+        const nebGrad = ctx.createRadialGradient(x, y, 0, x, y, r);
+        nebGrad.addColorStop(0, nebulaColors[i % nebulaColors.length]);
+        nebGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = nebGrad;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 绘制背景繁星
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 50; i++) {
+        const x = Math.random() * 512;
+        const y = Math.random() * 872;
+        const alpha = Math.random() * 0.8 + 0.2;
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.random() * 1.5 + 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 2. 绘制金色圣徽图案
+      const goldColor = '#e5c158'; // 明亮金属金
+      ctx.strokeStyle = goldColor;
+      ctx.lineWidth = 2.5;
+
+      // A. 外边框与内边线
+      const b1 = 24;
+      ctx.strokeRect(b1, b1, 512 - b1 * 2, 872 - b1 * 2);
+
+      ctx.lineWidth = 1.2;
+      const b2 = 36;
+      ctx.strokeRect(b2, b2, 512 - b2 * 2, 872 - b2 * 2);
+
+      // 边角花纹
+      const corners = [
+        [b2, b2], [512 - b2, b2], [b2, 872 - b2], [512 - b2, 872 - b2]
+      ];
+      corners.forEach(([cx, cy]) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 25, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+
+      // B. 圣徽中心圆环
+      const centerX = 256;
+      const centerY = 436;
+
+      // 外圆环
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, 160, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 刻度环
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, 148, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 刻度线
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.strokeStyle = '#c5a045';
+      for (let a = 0; a < 360; a += 10) {
+        ctx.beginPath();
+        ctx.moveTo(148, 0);
+        ctx.lineTo(160, 0);
+        ctx.stroke();
+        ctx.rotate(10 * Math.PI / 180);
+      }
+      ctx.restore();
+
+      // 中圆环
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, 115, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 绘制十二星座/神秘符文符号（用小环+点连线模拟）
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.strokeStyle = goldColor;
+      for (let a = 0; a < 12; a++) {
+        // 在半径 130 处绘制一个小环
+        ctx.beginPath();
+        ctx.arc(131, 0, 4, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 连线到内圈
+        ctx.beginPath();
+        ctx.moveTo(115, 0);
+        ctx.lineTo(127, 0);
+        ctx.stroke();
+
+        ctx.rotate(30 * Math.PI / 180);
+      }
+      ctx.restore();
+
+      // 内圆环
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, 80, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // C. 核心八角星芒 (风玫瑰罗盘)
+      ctx.save();
+      ctx.translate(centerX, centerY);
+
+      for (let pass = 0; pass < 2; pass++) {
+        for (let r = 0; r < 4; r++) {
+          const longLen = pass === 0 ? 135 : 95;
+          const sideWidth = pass === 0 ? 20 : 14;
+
+          // 阴影半边 (暗金/铜)
+          ctx.fillStyle = pass === 0 ? '#9a7522' : '#c5a045';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, -longLen);
+          ctx.lineTo(sideWidth, -25);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // 亮光半边 (亮金/香槟金)
+          ctx.fillStyle = pass === 0 ? '#e5c158' : '#fae498';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(-sideWidth, -25);
+          ctx.lineTo(0, -longLen);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.rotate(Math.PI / 2);
+        }
+        ctx.rotate(Math.PI / 4);
+      }
+      ctx.restore();
+
+      // 最中心核心星光
+      const glowGrad = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, 18);
+      glowGrad.addColorStop(0, '#ffffff');
+      glowGrad.addColorStop(0.3, '#fae498');
+      glowGrad.addColorStop(1, 'rgba(229, 193, 88, 0)');
+      ctx.fillStyle = glowGrad;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, 18, 0, Math.PI * 2);
+      ctx.fill();
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      return texture;
+    }
+
+    function initWebGL() {
+      const container = document.getElementById('webgl-container');
+
+      // A. 主场景与透视相机
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 2000);
+      camera.position.set(0, 190, 310); // 适度向后拉远并微调高度，从全局视角容纳更紧凑的圆环
+      camera.lookAt(0, 35, 0); // 抬高瞄准点，将卡牌阵列整体下移至屏幕中下部，留出顶部星空虚空
+
+      // B. 渲染器
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      container.appendChild(renderer.domElement);
+
+      // C. 背景场景 (正交相机 + 流体极光 Shader)
+      bgScene = new THREE.Scene();
+      bgCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+      const bgGeometry = new THREE.PlaneGeometry(2, 2);
+      const bgVertexShader = `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position, 1.0);
+        }
+      `;
+      const bgFragmentShader = `
+        uniform float u_time;
+        varying vec2 vUv;
+
+        float hash(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float valueNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+
+          float a = hash(i);
+          float b = hash(i + vec2(1.0, 0.0));
+          float c = hash(i + vec2(0.0, 1.0));
+          float d = hash(i + vec2(1.0, 1.0));
+
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          vec2 shift = vec2(100.0);
+          mat2 rot = mod(u_time * 0.002, 1.0) * 0.0 + mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.5));
+          for (int i = 0; i < 4; ++i) {
+            v += a * valueNoise(p);
+            p = rot * p * 2.0 + shift;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          vec2 uv = vUv * 3.5; // 放大 UV 激活极光流动细节
+
+          // 流体 domain warping (两层扭曲)
+          vec2 q = vec2(0.0);
+          q.x = fbm(uv + 0.08 * u_time);
+          q.y = fbm(uv + vec2(1.0));
+
+          vec2 r = vec2(0.0);
+          r.x = fbm(uv + 1.0 * q + vec2(1.7, 9.2) + 0.05 * u_time);
+          r.y = fbm(uv + 1.0 * q + vec2(8.3, 2.8) + 0.04 * u_time);
+
+          float f = fbm(uv + r);
+
+          // 1. 压暗底色为极深的午夜蓝 (#020205)
+          vec3 bgBlack = vec3(0.02, 0.02, 0.05);
+
+          // 极光/星云颜色 (亮紫、深蓝、青绿)
+          vec3 purple = vec3(0.38, 0.12, 0.72);  // 亮紫 #4c1d95
+          vec3 blue = vec3(0.12, 0.22, 0.65);    // 深蓝 #1e3a8a
+          vec3 cyan = vec3(0.03, 0.72, 0.85);     // 青绿 #06b6d4
+
+          // 2. 增加对比度：使用 smoothstep 锐化边缘，形成明显的光带，消除雾霾感
+          float fSharp = smoothstep(0.28, 0.68, f);
+          float rXSharp = smoothstep(0.25, 0.62, r.x);
+          float rYSharp = smoothstep(0.25, 0.65, r.y);
+
+          vec3 color = mix(bgBlack, purple, fSharp * 1.3);
+          color = mix(color, blue, rXSharp * 1.1);
+          color = mix(color, cyan, rYSharp * 0.8);
+
+          // 3. 降低整体亮度至 0.6 倍，营造深邃神秘的夜晚氛围
+          gl_FragColor = vec4(color * 0.6, 1.0);
+        }
+      `;
+
+      bgMaterial = new THREE.ShaderMaterial({
+        vertexShader: bgVertexShader,
+        fragmentShader: bgFragmentShader,
+        uniforms: {
+          u_time: { value: 0 }
+        },
+        depthWrite: false,
+        depthTest: false
+      });
+
+      const bgMesh = new THREE.Mesh(bgGeometry, bgMaterial);
+      bgScene.add(bgMesh);
+
+      // F. 创建 3D 呼吸闪烁粒子星空 (分布在相机前方的宽广区域，避开近端裁剪)
+      const starsCount = 200;
+      const starsGeometry = new THREE.BufferGeometry();
+      const positions = new Float32Array(starsCount * 3);
+      const speeds = new Float32Array(starsCount);
+      const phases = new Float32Array(starsCount);
+      const colorTypes = new Float32Array(starsCount);
+
+      for (let i = 0; i < starsCount; i++) {
+        // 随机分布在相机前方，X 从 -1500 到 1500，Y 从 -600 到 900，Z 从 -2500 到 100 (适应像素大尺度)
+        positions[i * 3] = (Math.random() - 0.5) * 3000;
+        positions[i * 3 + 1] = (Math.random() - 0.2) * 1500;
+        positions[i * 3 + 2] = (Math.random() - 0.85) * 2600; // 偏向 Z 轴深处
+
+        speeds[i] = Math.random() * 2.0 + 0.8; // 独立闪烁速度
+        phases[i] = Math.random() * Math.PI * 2; // 独立相位
+        colorTypes[i] = Math.random() > 0.55 ? 1.0 : 0.0; // 0: 冷蓝, 1: 暖黄
+      }
+
+      starsGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      starsGeometry.setAttribute('a_speed', new THREE.BufferAttribute(speeds, 1));
+      starsGeometry.setAttribute('a_phase', new THREE.BufferAttribute(phases, 1));
+      starsGeometry.setAttribute('a_colorType', new THREE.BufferAttribute(colorTypes, 1));
+
+      const starsVertexShader = `
+        uniform float u_time;
+        attribute float a_speed;
+        attribute float a_phase;
+        attribute float a_colorType;
+        varying float vTwinkle;
+        varying float vColorType;
+
+        void main() {
+          vColorType = a_colorType;
+          vTwinkle = sin(u_time * a_speed + a_phase) * 0.45 + 0.55;
+
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          // 稳定的基础点大小 + 呼吸缩放，避免距离衰减导致星星消失
+          gl_PointSize = (2.5 + vTwinkle * 2.0);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `;
+
+      const starsFragmentShader = `
+        varying float vTwinkle;
+        varying float vColorType;
+
+        void main() {
+          float dist = distance(gl_PointCoord, vec2(0.5));
+          if (dist > 0.5) discard;
+
+          // 软化边缘 (羽化)
+          float alpha = smoothstep(0.5, 0.15, dist) * vTwinkle;
+
+          // 冷色偏 (淡蓝) 与暖色偏 (淡黄)
+          vec3 colCool = vec3(0.72, 0.88, 1.0);
+          vec3 colWarm = vec3(1.0, 0.92, 0.72);
+          vec3 color = mix(colCool, colWarm, vColorType);
+
+          gl_FragColor = vec4(color, alpha);
+        }
+      `;
+
+      starsMaterial = new THREE.ShaderMaterial({
+        vertexShader: starsVertexShader,
+        fragmentShader: starsFragmentShader,
+        uniforms: {
+          u_time: { value: 0 }
+        },
+        transparent: true,
+        depthWrite: false
+      });
+
+      const starParticles = new THREE.Points(starsGeometry, starsMaterial);
+      scene.add(starParticles);
+
+      // D. 灯光系统
+      const ambientLight = new THREE.AmbientLight(0x2a1b4e, 0.9);
+      scene.add(ambientLight);
+
+      const pointLight = new THREE.PointLight(0xd8b4fe, 3.2, 1000);
+      pointLight.position.set(0, 105, 56); // 调低光源位置以匹配 70% 的卡牌微缩比例
+      scene.add(pointLight);
+
+      const goldLight = new THREE.PointLight(0xc9a84c, 2.2, 800);
+      goldLight.position.set(0, 70, -56); // 调低光源位置以匹配 70% 的卡牌微缩比例
+      scene.add(goldLight);
+
+      // E. 卡牌圆环组 (InstancedMesh)
+      cardRingGroup = new THREE.Group();
+      scene.add(cardRingGroup);
+
+      cardGeometry = new THREE.BoxGeometry(68, 116, 2.5); // 模拟立体卡牌厚度 (Z 轴厚度为 2.5)
+
+      // 牌背与边缘融合的自定义 3D Specular Shading 顶点着色器 (全相机空间计算，避免 missing uniform)
+      const backVertexShader = `
+        varying vec2 vUv;
+        varying vec3 vNormal; // 局部坐标系法线
+        varying vec3 vViewPosition; // 相机空间顶点坐标
+        varying vec3 vNormalCameraSpace; // 相机空间法线
+
+        void main() {
+          vUv = uv;
+          vNormal = normal;
+
+          #ifdef USE_INSTANCING
+            vec4 localPosition = instanceMatrix * vec4(position, 1.0);
+            mat3 normalMatrixInstance = mat3(modelViewMatrix * instanceMatrix);
+            vNormalCameraSpace = normalize(normalMatrixInstance * normal);
+          #else
+            vec4 localPosition = vec4(position, 1.0);
+            vNormalCameraSpace = normalize(normalMatrix * normal);
+          #endif
+
+          vec4 mvPosition = modelViewMatrix * localPosition;
+          vViewPosition = mvPosition.xyz;
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `;
+
+      // 牌背与边缘融合的自定义 PBR-like Blinn-Phong 相机空间扫光着色器 (安全且 100% 编译通过)
+      const backFragmentShader = `
+        uniform sampler2D u_cardBackTex;
+        uniform float u_time;
+
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vViewPosition;
+        varying vec3 vNormalCameraSpace;
+
+        void main() {
+          // 1. 金边包裹：如果局部 Normal Z 接近 0，渲染烫金侧边
+          if (abs(vNormal.z) < 0.1) {
+            gl_FragColor = vec4(0.85, 0.72, 0.35, 1.0); // 亮金色金箔边
+            return;
+          }
+
+          // 2. 采样 Canvas 绘制的神秘学牌背贴图
+          vec4 texColor = texture2D(u_cardBackTex, vUv);
+
+          // 3. 在相机空间中进行光照计算 (免除对 cameraPosition uniform 的依赖，极其安全稳定)
+          vec3 N = normalize(vNormalCameraSpace);
+          vec3 V = normalize(-vViewPosition); // 顶点指向相机的方向
+
+          // 定位相机空间中的光照方向
+          vec3 L1 = normalize(vec3(0.2, 0.8, 0.6));
+          vec3 L2 = normalize(vec3(-0.2, 0.6, -0.4));
+
+          float diff1 = max(dot(N, L1), 0.0);
+          float diff2 = max(dot(N, L2), 0.0);
+
+          vec3 H1 = normalize(L1 + V);
+          vec3 H2 = normalize(L2 + V);
+
+          float spec1 = pow(max(dot(N, H1), 0.0), 32.0);
+          float spec2 = pow(max(dot(N, H2), 0.0), 32.0);
+
+          // 4. 金色花纹的反光特性分离 (利用红色通道和蓝黄色通道比例提取金色图案)
+          float isGold = smoothstep(0.4, 0.6, texColor.r) * (1.0 - smoothstep(0.6, 0.8, texColor.b));
+
+          // 5. 动态流光扫光特效 (Shimmer Sweep)
+          float sweepSpeed = 0.25;
+          float sweepWidth = 0.12;
+          float sweepPos = fract(u_time * sweepSpeed) * 3.0 - 1.0;
+          float dist = abs(vUv.x + vUv.y - sweepPos);
+          float sweep = smoothstep(sweepWidth, 0.0, dist);
+
+          // 6. 覆膜纸张与金属度光泽混合
+          vec3 baseColor = texColor.rgb;
+          float roughness = mix(0.4, 0.12, isGold); // 金色更平滑
+          float metalness = mix(0.1, 0.95, isGold); // 金色呈现纯金属感
+
+          vec3 specColor1 = mix(vec3(0.04), baseColor, metalness) * spec1 * (1.0 - roughness);
+          vec3 specColor2 = mix(vec3(0.04), baseColor, metalness) * spec2 * (1.0 - roughness);
+
+          // 扫光高亮 (在金色上有强金属反射)
+          vec3 sweepHighlight = vec3(0.98, 0.88, 0.58) * sweep * mix(0.1, 0.85, isGold);
+
+          vec3 finalColor = baseColor * (diff1 * 0.45 + diff2 * 0.25 + 0.45)
+                          + specColor1 * 2.2 + specColor2 * 1.6
+                          + sweepHighlight;
+
+          gl_FragColor = vec4(finalColor, 1.0);
+        }
+      `;
+
+      // 动态绘制 Canvas 高分辨率神秘学罗盘星芒牌背贴图
+      const cardBackTex = createCardBackTexture();
+
+      backMaterial = new THREE.ShaderMaterial({
+        vertexShader: backVertexShader,
+        fragmentShader: backFragmentShader,
+        uniforms: {
+          u_time: { value: 0 },
+          u_cardBackTex: { value: cardBackTex }
+        }
+      });
+
+      instancedMesh = new THREE.InstancedMesh(cardGeometry, backMaterial, N);
+
+      // 布局矩阵计算：直接使用全局变量进行 78 张卡牌的圆环透视矩阵排布
+
+      for (let i = 0; i < N; i++) {
+        const angle = (i / N) * Math.PI * 2;
+
+        dummy.scale.set(scale, scale, scale);
+
+        // 1. 定位：卡牌底部完美站在 Y=0 水平面上
+        dummy.position.set(
+          Math.sin(angle) * radius,
+          (116 / 2) * Math.cos(tilt) * scale,
+          Math.cos(angle) * radius
+        );
+
+        // 2. 朝向：使其正面指向圆心轴线 (LookAt 相同高度的原点)
+        dummy.lookAt(0, dummy.position.y, 0);
+
+        // 3. 姿态修正：翻转朝向让牌背朝外 (只能看到背面纹理)
+        dummy.rotateY(Math.PI);
+
+        // 4. 立体向内倾斜 15 度
+        dummy.rotateX(-tilt);
+
+        dummy.updateMatrix();
+        instancedMesh.setMatrixAt(i, dummy.matrix);
+      }
+      // 标记更新以防 GPU 渲染失败
+      instancedMesh.instanceMatrix.needsUpdate = true;
+      cardRingGroup.add(instancedMesh);
+
+      // F. 绑定鼠标/触控拖拽交互
+      setupInteractions();
+
+      // G. 窗口尺寸调整监听
+      window.addEventListener('resize', onWindowResize);
+
+      // H. 开始动画环
+      animate();
+
+      updateStatus("WebGL 3D 场景与流体极光就绪！", "success");
+    }
+
+    function setupInteractions() {
+      const container = document.getElementById('webgl-container');
+
+      let pointerDownX = 0;
+      let pointerDownY = 0;
+
+      const onPointerDown = (e) => {
+        if (isDrawingCard) return;
+        isDragging = true;
+        const clientX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+        const clientY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+        previousPointerX = clientX;
+        pointerDownX = clientX;
+        pointerDownY = clientY;
+        dragVelocity = 0;
+        initAudio();
+      };
+
+      const onPointerMove = (e) => {
+        const clientX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+        const clientY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+
+        // 转换指针位置至 NDC 供 Raycaster 使用 (仅在未抽卡时更新)
+        if (!isDrawingCard) {
+          mouse.x = (clientX / window.innerWidth) * 2 - 1;
+          mouse.y = -(clientY / window.innerHeight) * 2 + 1;
+        }
+
+        if (!isDragging) return;
+        const deltaX = clientX - previousPointerX;
+
+        // 旋转卡牌圆环，比例系数可调节拖拽灵敏度
+        cardRingGroup.rotation.y += deltaX * 0.0035;
+        dragVelocity = deltaX * 0.0035;
+        previousPointerX = clientX;
+
+        // 播放轻微的纸牌摩擦音效
+        if (Math.abs(deltaX) > 3 && Math.random() < 0.2) {
+          playSynthShuffle();
+        }
+      };
+
+      const onPointerUp = (e) => {
+        isDragging = false;
+        if (isDrawingCard) return;
+
+        const clientX = e.clientX || (e.changedTouches && e.changedTouches[0].clientX) || 0;
+        const clientY = e.clientY || (e.changedTouches && e.changedTouches[0].clientY) || 0;
+
+        const dist = Math.sqrt(Math.pow(clientX - pointerDownX, 2) + Math.pow(clientY - pointerDownY, 2));
+
+        // 判定为短点击且射中了某张牌
+        if (dist < 6 && hoveredIndex !== -1) {
+          startDrawCard(hoveredIndex);
+        }
+      };
+
+      container.addEventListener('pointerdown', onPointerDown);
+      container.addEventListener('pointermove', onPointerMove);
+      container.addEventListener('pointerup', onPointerUp);
+
+      container.addEventListener('touchstart', onPointerDown, { passive: true });
+      container.addEventListener('touchmove', onPointerMove, { passive: true });
+      container.addEventListener('touchend', onPointerUp);
+    }
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const time = clock.getElapsedTime();
+
+      // 更新着色器中的时间 Uniform
+      if (bgMaterial) bgMaterial.uniforms.u_time.value = time;
+      if (backMaterial && backMaterial.uniforms) backMaterial.uniforms.u_time.value = time;
+      if (starsMaterial) starsMaterial.uniforms.u_time.value = time;
+
+      // 惯性自旋与动画处理
+      if (!isDrawingCard) {
+        if (!isDragging) {
+          cardRingGroup.rotation.y += dragVelocity;
+          dragVelocity *= 0.95; // 阻尼物理衰减
+        }
+        // 进行 3D 悬停检测
+        checkRaycast();
+      } else {
+        updateDrawCardAnimation();
+      }
+
+      // 确保实例渲染矩阵在每一帧都标记更新，避免渲染回退
+      if (instancedMesh) {
+        instancedMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      // 双通道渲染：背景 Shader + 主 3D 场景
+      renderer.autoClear = false;
+      renderer.clear();
+
+      renderer.render(bgScene, bgCamera);
+      renderer.render(scene, camera);
+    }
+
+    // ==========================================================================
+    // 🖐️ 3. MediaPipe Hands 骨骼识别
+    // ==========================================================================
+    const hands = new Hands({
+      locateFile: (file) => {
+        return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+      }
+    });
+
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.65
+    });
+
+    hands.onResults((results) => {
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+      if (!modelLoaded) {
+        modelLoaded = true;
+        updateStatus("窥天之镜与法阵灵能已接通！", "success");
+      }
+
+      const detectedHands = results.multiHandLandmarks ? results.multiHandLandmarks.length : 0;
+
+      // 控制台打印日志，确认视频流有数据输入给模型
+      console.log("MediaPipe Hands onResults called. Detected hands:", detectedHands);
+
+      if (detectedHands > 0) {
+        if (videoOverlay && videoOverlay.style.display !== 'none') {
+          videoOverlay.style.opacity = '0';
+          setTimeout(() => { videoOverlay.style.display = 'none'; }, 300);
+        }
+        initAudio();
+
+        const landmarks = results.multiHandLandmarks[0];
+
+        // 核心：调用手势识别算法
+        currentGesture = detectGesture(landmarks);
+
+        // 绑定 UI 更新到左上角的 DOM 元素中 (.status-text, .gesture-name)
+        const statusTextEl = document.querySelector('#gesture-debug-overlay .status-text') || document.getElementById('debug-hand-detected');
+        if (statusTextEl) {
+          statusTextEl.textContent = "追踪中";
+          statusTextEl.style.color = "#2ec4b6"; // 绿色
+        }
+
+        const gestureNameEl = document.querySelector('.gesture-name') || document.getElementById('debug-current-gesture');
+        if (gestureNameEl) {
+          gestureNameEl.textContent = currentGesture;
+        }
+
+        // 1. 食指指尖 (index 8) 映射到 full-screen 坐标进行悬停射线检测
+        // 握拳/捏合时停止更新鼠标坐标，保持 hoveredIndex 不变
+        const isFistOrPinch = (currentGesture === "FIST" || currentGesture === "PINCH");
+        if (!isDrawingCard && !isFistOrPinch) {
+          const indexFinger = landmarks[8];
+          // canvas 包含镜像，x轴对称转换
+          mouse.x = (1 - indexFinger.x) * 2 - 1;
+          mouse.y = 1 - 2 * indexFinger.y;
+        }
+
+        // 2. 检测握拳触发抽牌：用连续帧计数，容忍3帧抖动，8帧后触发
+        const cardToUse = hoveredIndex !== -1 ? hoveredIndex : lastHoveredIndex;
+        if (isFistOrPinch) {
+          console.log("握拳检测: gesture=", currentGesture, "hoveredIndex=", hoveredIndex, "lastHoveredIndex=", lastHoveredIndex, "cardToUse=", cardToUse, "isDrawingCard=", isDrawingCard, "fistFrameCount=", fistFrameCount);
+        }
+        if (isFistOrPinch && cardToUse !== -1 && !isDrawingCard) {
+          fistMissCount = 0;
+          fistFrameCount++;
+          if (fistFrameCount === 1) {
+            gestureLoader.style.display = 'flex';
+            const loaderText = gestureLoader.querySelector('.loader-text');
+            if (loaderText) loaderText.textContent = "聚气吸卡...";
+          }
+          const progress = Math.min(100, (fistFrameCount / 8) * 100);
+          if (loaderProgressPath) {
+            loaderProgressPath.setAttribute('stroke-dasharray', `${progress}, 100`);
+          }
+          if (fistFrameCount >= 8) {
+            fistFrameCount = 0;
+            gestureLoader.style.display = 'none';
+            console.log("🃏 触发抽卡! cardToUse=", cardToUse, "tarotDatabase=", tarotDatabase ? tarotDatabase.length : 'NULL');
+            startDrawCard(cardToUse);
+          }
+        } else {
+          // 允许最多连续3帧识别不到（手势抖动容忍），超过才重置
+          fistMissCount++;
+          if (fistMissCount > 3) {
+            fistFrameCount = 0;
+            fistMissCount = 0;
+            gestureLoader.style.display = 'none';
+          }
+        }
+
+        for (const handLandmarks of results.multiHandLandmarks) {
+          if (typeof drawConnectors !== 'undefined' && typeof HAND_CONNECTIONS !== 'undefined') {
+            drawConnectors(canvasCtx, handLandmarks, HAND_CONNECTIONS, {
+              color: '#c9a84c',
+              lineWidth: 2
+            });
+          }
+          if (typeof drawLandmarks !== 'undefined') {
+            drawLandmarks(canvasCtx, handLandmarks, {
+              color: '#f3e5ab',
+              fillColor: '#c9a84c',
+              lineWidth: 0.5,
+              radius: 2.5
+            });
+          }
+        }
+      } else {
+        if (fistChargeActive) {
+          fistChargeActive = false;
+          gestureLoader.style.display = 'none';
+        }
+        currentGesture = "NONE";
+        handHistory = [];
+        prevWristX = null;
+
+        // 丢失状态更新
+        const statusTextEl = document.querySelector('#gesture-debug-overlay .status-text') || document.getElementById('debug-hand-detected');
+        if (statusTextEl) {
+          statusTextEl.textContent = "丢失";
+          statusTextEl.style.color = "#e71d36"; // 红色
+        }
+
+        const gestureNameEl = document.querySelector('.gesture-name') || document.getElementById('debug-current-gesture');
+        if (gestureNameEl) {
+          gestureNameEl.textContent = "NONE";
+        }
+
+        const speedXEl = document.querySelector('.speed-x') || document.getElementById('debug-hand-speed');
+        if (speedXEl) {
+          speedXEl.textContent = "0.000";
+        }
+      }
+      canvasCtx.restore();
+    });
+
+    // ==========================================================================
+    // 🧙‍♂️ 4. MediaPipe Face Mesh 与巫师帽跟随
+    // ==========================================================================
+    let faceMesh = null;
+
+    function onFaceResults(results) {
+      if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+        const landmarks = results.multiFaceLandmarks[0];
+
+        const forehead = landmarks[10];
+        const leftCheek = landmarks[234];
+        const rightCheek = landmarks[454];
+
+        const wrapperWidth = videoElement.clientWidth;
+        const wrapperHeight = videoElement.clientHeight;
+
+        const dx = (rightCheek.x - leftCheek.x) * wrapperWidth;
+        const dy = (rightCheek.y - leftCheek.y) * wrapperHeight;
+        const faceWidthPx = Math.sqrt(dx * dx + dy * dy);
+
+        const hatWidthPx = faceWidthPx * 1.6;
+        wizardHat.style.width = `${hatWidthPx}px`;
+        wizardHat.style.height = `${hatWidthPx}px`;
+
+        // 视频标签镜像，计算 X 需要取反
+        const hatX = (1 - forehead.x) * wrapperWidth - hatWidthPx / 2;
+        const hatY = forehead.y * wrapperHeight - hatWidthPx * 0.85;
+
+        wizardHat.style.left = `${hatX}px`;
+        wizardHat.style.top = `${hatY}px`;
+        wizardHat.style.display = 'block';
+
+        const angleRad = Math.atan2(dy, dx);
+        const angleDeg = angleRad * (180 / Math.PI);
+        wizardHat.style.transform = `rotate(${-angleDeg}deg)`;
+      } else {
+        wizardHat.style.display = 'none';
+      }
+    }
+
+    try {
+      if (typeof FaceMesh !== 'undefined') {
+        faceMesh = new FaceMesh({
+          locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+          }
+        });
+        faceMesh.setOptions({
+          maxNumFaces: 1,
+          refineLandmarks: true,
+          minDetectionConfidence: 0.5,
+          minTrackingConfidence: 0.5
+        });
+        faceMesh.onResults(onFaceResults);
+        console.log("🧙‍♂️ FaceMesh 巫术模型成功装载");
+      }
+    } catch (e) {
+      console.error("FaceMesh 载入故障:", e);
+    }
+
+    // ==========================================================================
+    // 🚀 5. 开启摄像头与开始分析
+    // ==========================================================================
+    function startCamera() {
+      updateStatus("正在打通星盘窥天之镜...", "loading");
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        handleCameraError(new Error("不支持 getUserMedia API。请在 localhost 或 HTTPS 环境中运行。"));
+        return;
+      }
+
+      const camera = new Camera(videoElement, {
+        onFrame: async () => {
+          if (videoElement.readyState >= 2 && hands && hands.send) {
+            // 在控制台打印帧输入日志，确认视频流有数据输入给模型
+            console.log("Sending frame to MediaPipe models. Size:", videoElement.videoWidth, "x", videoElement.videoHeight);
+            try {
+              const framePromises = [hands.send({ image: videoElement })];
+              if (faceMesh) {
+                framePromises.push(faceMesh.send({ image: videoElement }));
+              }
+              await Promise.all(framePromises);
+            } catch (err) {
+              console.error("MediaPipe send frame error:", err);
+            }
+          }
+        },
+        width: 640,
+        height: 480
+      });
+
+      camera.start()
+        .then(() => {
+          cameraActive = true;
+          updateStatus("法阵镜已开启，请将双手放入窥天镜内...", "loading");
+        })
+        .catch((err) => {
+          cameraActive = false;
+          handleCameraError(err);
+        });
+    }
+
+    // ==========================================================================
+    // ⚡ 6. 初始化入口
+    // ==========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      // A. 初始化 Three.js WebGL 场景与卡牌圆环
+      initWebGL();
+
+      // B. 延迟开启摄像头以避免阻塞 3D 初始化
+      startCamera();
+      
+      // C. 鼠标点击抽牌（点击3D卡牌区域）
+      const canvas = document.getElementById('bg-canvas');
+      if (canvas) {
+        canvas.addEventListener('click', (e) => {
+          if (isDrawingCard) return;
+          const rect = canvas.getBoundingClientRect();
+          mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          // 做一次射线检测
+          raycaster.setFromCamera(mouse, camera);
+          const hits = raycaster.intersectObject(instancedMesh);
+          if (hits.length > 0) {
+            const idx = hits[0].instanceId;
+            lastHoveredIndex = idx;
+            startDrawCard(idx);
+          } else if (lastHoveredIndex !== -1) {
+            // 点击空白区域也触发，用最后悬停的牌
+            startDrawCard(lastHoveredIndex);
+          }
+        });
+      }
+
+      // C. 控制面板交互
+      const modeButtons = document.querySelectorAll('.mystic-btn');
+      modeButtons.forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          modeButtons.forEach(b => b.classList.remove('active'));
+          e.target.classList.add('active');
+          initAudio();
+          updateStatus("占卜法阵重构中...", "success");
+        });
+      });
+
+      // D. 载入大阿卡纳牌库数据
+      loadTarotData();
+
+      // E. 解读弹窗事件绑定
+      const btnRestart = document.getElementById('btn-restart-reading');
+      if (btnRestart) {
+        btnRestart.addEventListener('click', () => {
+          hideInterpretationModal("restart");
+        });
+      }
+    });
+  </script>
+</body>
+</html>
